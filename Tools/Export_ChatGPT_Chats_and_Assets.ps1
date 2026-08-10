@@ -11,20 +11,89 @@
     als auch aufgeteilte Exporte:
         conversations-000.json
         conversations-001.json
-        conversations-002.json
         ...
     Ziel-Chat-Dateinamen:
         YYYY-MM-DD Chat-Titel.txt
     Ziel-Asset-Dateinamen im Unterordner ./Assets:
         YYYY-MM-DD Ursprünglicher-Dateiname.ext
     Kompatibel mit:
-        - Windows PowerShell 5.1
-        - PowerShell 7.x
+        - Windows PowerShell 5.1 und 7.x
         - Windows, Linux und macOS
 #>
 
+<# Prompt:
+Erstelle ein vollständiges PowerShell-Skript `Export_ChatGPT_Chats_and_Assets.ps1`,
+  das einen entpackten ChatGPT-Datenexport nur lesend verarbeitet und neue Files schreibt.
+  Das Skript soll mit Windows PowerShell 5.1 und 7.x kompatibel sein und möglichst portabel unter Windows, Linux und macOS funktionieren.
+  Es soll keine Abhängigkeit von externen PowerShell-Modulen haben.
+  Es soll soll übersichtlich, verständlich und wartbar aufgebaut sein und Hilfsfunktionen verwenden, wo dies die Lesbarkeit verbessert.
+  Als Eingabe verwende folgende Parameter: [String] $exportSrcPath = "."; [String] $OutputPath = "./SeparatedChatsAndAssets/";
+Der ChatGPT-Export kann entweder eine einzelne Datei wie conversations.json oder mehrere nummerierte Dateien (conversations-000.json, conversations-001.json, ...) enthalten.
+Für jeden Chat soll eine separate UTF-8-ohne-BOM-Textdatei erzeugt werden.
+Der Dateiname eines Chats muss folgendes Format haben: YYYY-MM-DD Chat-Titel.txt
+(ISO-Datum des Chats zuerst, genau ein Leerzeichen, Chat-Titel, 
+ ungültige Dateinamenzeichen müssen sicher ersetzt werden,
+ bei identischen Dateinamen automatisch eine fortlaufende Nummer anhängen).
+Weil genaue Spezifikationen nocht nicht öffentlich verfügbar sind, sollen Projektinformationen oder Projektnamen nicht speziell verarbeitet und nicht in den Dateinamen aufgenommen werden.
+Der Textinhalt eines exportierten Chats:
+- soll am Anfang nur den Chat-Titel und dessen Unterstreichung mit '=' Zeichen enthalten
+- Folgende vorhandenen Metadaten Zeilen sollen aus dem Text entfernt werden:
+  Beispiel: "Erstellt: 2026-06-30 23:59:59 +02:00" und "Chat-ID: 12330140-44a4-83ed-9a57-d4ca822e3eb3".
+- Auch die Zeitstempel der einzelnen Nachrichten sollen nicht ausgegeben werden.
+  Eine bisherige Nachricht wie:
+      [2026-06-30 23:59:59 +02:00] Benutzer
+      ------------------------------------------------------------------------
+      Nachrichtentext
+  muss stattdessen so geschrieben werden:
+      # ----- Benutzer ------------------------------------------------------------------------
+
+      Nachrichtentext
+  Gleiches wenn es "ChatGPT" anstatt "Benutzer" vorhanden ist.
+  Dabei gilt exakt:
+    * Datum und Uhrzeit inklusive `[` und `]` vollständig entfernen
+    * vor dem Originator `# ----- ` einsetzen
+    * danach den Originator, z. B. `Benutzer` oder `ChatGPT`
+    * danach genau ein Leerzeichen
+    * danach 72 Bindestriche `------------------------------------------------------------------------`
+    * die bisherige separate Separator-Zeile mit 72 Bindestrichen entfernen
+    * an deren Stelle eine Leerzeile setzen
+    * anschließend den Nachrichtentext ausgeben
+    * zwischen Nachrichten eine sinnvolle Leerzeile beibehalten
+  Die Rollen sollen mindestens so dargestellt werden:
+    user      -> Benutzer
+    assistant -> ChatGPT
+    system    -> System
+    tool      -> Tool
+Leere System- oder Tool-Nachrichten sollen nicht unnötig exportiert werden.
+Zusätzlich müssen alle binären Asset-Dateien des ChatGPT-Exports verarbeitet werden. 
+Beispielnamen: file_00000000123455f4ae09b1113cae2b59.dat, file-ABCDEFHUqQEdMsE6mWoXn4.dat, ...
+Alle passenden `file_*.dat`-Dateien sollen in folgenden Unterordner des Output-Verzeichnisses kopiert werden: <OutputPath>/Assets/
+Der Ordner muss automatisch erzeugt werden.
+Beim Kopieren der Assets soll nach Möglichkeit der ursprüngliche Dateiname inklusive ursprünglicher Dateiendung aus den Metadaten des ChatGPT-Exports ermittelt werden.
+Dazu sollen insbesondere vorhandene Zuordnungs- beziehungsweise Metadatendateien wie conversation_asset_file_names.json, library_files.json, export_manifest.json
+defensiv ausgewertet werden, sofern sie existieren.
+Der Zieldateiname eines Assets muss folgendes Format haben: YYYY-MM-DD Ursprünglicher-Dateiname.ext also beispielsweise: "2026-06-30 Screenshot.png", "2026-06-30 Dokument.pdf".
+Bei Namenskollisionen automatisch eine fortlaufende Nummer in Klammern anhängen.
+Für das ISO-Datum eines Assets soll nach Möglichkeit ein geeignetes Datum aus den Export-Metadaten verwendet werden, ansonsten das Änderungsdatum der dat Datei.
+Falls kein ursprünglicher Dateiname ermittelt werden kann, dann das Asset trotzdem kopieren und den ursprünglichen dat Namen verwenden.
+Das Skript soll robuste Fehlerbehandlung verwenden. Fehler bei einem einzelnen Chat oder Asset dürfen möglichst nicht den gesamten Export abbrechen.
+Schreibe das Skript so, dass die Powershell statements mit einem Semikolon terminiert sind.
+  Bei Parameter Definitionen einer Funktion, schreibe pro Parameter nur eine Zeile.
+Am Ende eine kompakte Zusammenfassung ausgeben, mindestens mit:
+* Anzahl gefundener Conversation-JSON-Dateien
+* Anzahl gefundener Chats
+* Anzahl erfolgreich exportierter Chats
+* Anzahl fehlgeschlagener Chats
+* Anzahl gefundener Assets
+* Anzahl erfolgreich kopierter Assets
+* Anzahl fehlgeschlagener Assets
+* Output-Verzeichnis
+* Asset-Verzeichnis
+Gib als Ergebnis das vollständige ps1 Skript als Datei zum Download bereit.
+#>
+
 [CmdletBinding()]
-param( [Parameter(Mandatory = $false)] [string] $ExportPath = ".", # src
+param( [Parameter(Mandatory = $false)] [string] $ExportSrcPath = ".", # src
        [Parameter(Mandatory = $false)] [string] $OutputPath = "./SeparatedChatsAndAssets/" )
 
 Set-StrictMode -Version Latest
@@ -796,7 +865,7 @@ function Get-ConversationFiles {
 
 
 $conversationFiles = @(
-    Get-ConversationFiles -Path $ExportPath
+    Get-ConversationFiles -Path $ExportSrcPath
 )
 
 $null = New-Item `
@@ -936,11 +1005,11 @@ foreach ($conversationFile in $conversationFiles) {
 }
 
 
-$exportDirectory = if (Test-Path -LiteralPath $ExportPath -PathType Leaf) {
-    Split-Path -LiteralPath $ExportPath -Parent
+$exportDirectory = if (Test-Path -LiteralPath $ExportSrcPath -PathType Leaf) {
+    Split-Path -LiteralPath $ExportSrcPath -Parent
 }
 else {
-    (Resolve-Path -LiteralPath $ExportPath).Path
+    (Resolve-Path -LiteralPath $ExportSrcPath).Path
 }
 
 $assetsPath = Join-Path -Path $OutputPath -ChildPath 'Assets'
